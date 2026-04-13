@@ -191,9 +191,44 @@
     <div id="export-modal" class="fixed inset-0 z-[80] hidden flex items-center justify-center bg-black/80 backdrop-blur-sm p-4" onclick="ui.closeExportModal()">
         <div class="glass-card p-6 rounded-2xl w-full max-w-sm animate-fade-in" onclick="event.stopPropagation()">
             <h3 class="text-lg font-bold text-white mb-4 flex items-center gap-2"><i class="fa-solid fa-file-export text-blue-400"></i> Ekspor Laporan</h3>
+            
+            <div class="grid grid-cols-2 gap-3 mb-4">
+                <div>
+                    <label class="text-xs text-gray-400 block mb-2 uppercase tracking-wide">Bulan</label>
+                    <div class="relative">
+                        <select id="export-month-select" class="w-full pl-3 pr-8 py-2.5 rounded-xl text-sm border bg-dark-900/80 focus:ring-2 focus:ring-blue-500 transition appearance-none">
+                            <option value="all">Semua Bulan</option>
+                            <option value="01">Januari</option>
+                            <option value="02">Februari</option>
+                            <option value="03">Maret</option>
+                            <option value="04">April</option>
+                            <option value="05">Mei</option>
+                            <option value="06">Juni</option>
+                            <option value="07">Juli</option>
+                            <option value="08">Agustus</option>
+                            <option value="09">September</option>
+                            <option value="10">Oktober</option>
+                            <option value="11">November</option>
+                            <option value="12">Desember</option>
+                        </select>
+                        <div class="absolute right-3 top-3 pointer-events-none text-gray-400"><i class="fa-solid fa-chevron-down text-xs"></i></div>
+                    </div>
+                </div>
+                <div>
+                    <label class="text-xs text-gray-400 block mb-2 uppercase tracking-wide">Tahun</label>
+                    <div class="relative">
+                        <select id="export-year-select" class="w-full pl-3 pr-8 py-2.5 rounded-xl text-sm border bg-dark-900/80 focus:ring-2 focus:ring-blue-500 transition appearance-none">
+                            <option value="all">Semua Tahun</option>
+                            <!-- Populated by JS -->
+                        </select>
+                        <div class="absolute right-3 top-3 pointer-events-none text-gray-400"><i class="fa-solid fa-chevron-down text-xs"></i></div>
+                    </div>
+                </div>
+            </div>
+
             <div class="mb-6">
                 <label class="text-xs text-gray-400 block mb-2 uppercase tracking-wide">Pilih Kategori</label>
-                <div class="glass bg-black/30 rounded-xl p-3 max-h-48 overflow-y-auto space-y-2 border border-white/5 custom-scrollbar" id="export-category-list"></div>
+                <div class="glass bg-black/30 rounded-xl p-3 max-h-40 overflow-y-auto space-y-2 border border-white/5 custom-scrollbar" id="export-category-list"></div>
                 <div class="flex gap-3 mt-2 justify-end">
                     <button type="button" onclick="ui.toggleExportCheckboxes(true)" class="text-[10px] text-blue-400 hover:text-white transition">Pilih Semua</button>
                     <button type="button" onclick="ui.toggleExportCheckboxes(false)" class="text-[10px] text-red-400 hover:text-white transition">Hapus Semua</button>
@@ -716,16 +751,18 @@
             process: function(type) {
                 const checkboxes = document.querySelectorAll('#export-category-list input[type="checkbox"]:checked');
                 const selectedCategories = Array.from(checkboxes).map(cb => cb.value);
+                const month = document.getElementById('export-month-select').value;
+                const year = document.getElementById('export-year-select').value;
                 
                 if (selectedCategories.length === 0) {
                     utils.showToast("Pilih minimal satu kategori", "error");
                     return;
                 }
 
-                if (type === 'pdf') this.toPDF(selectedCategories); else this.toExcel(selectedCategories);
+                if (type === 'pdf') this.toPDF(selectedCategories, month, year); else this.toExcel(selectedCategories, month, year);
                 ui.closeExportModal();
             },
-            toPDF: function(categories) {
+            toPDF: function(categories, month, year) {
                 const { jsPDF } = window.jspdf;
                 const doc = new jsPDF();
                 const churchName = app.churchInfo?.name || "SIDKG";
@@ -738,26 +775,68 @@
                 
                 let data = dataSdk.getAll();
                 data = data.filter(i => categories.includes(i.category));
-                data.sort((a,b) => new Date(b.date) - new Date(a.date));
-
-                const income = data.filter(d => d.type === 'income').reduce((a,b)=>a+b.amount,0);
-                const expense = data.filter(d => d.type === 'expense').reduce((a,b)=>a+b.amount,0);
-                const balances = categoryManager.getInitialBalances();
                 
-                let start = 0;
-                categories.forEach(cat => { start += Number(balances[cat] || 0); });
-                const end = start + income - expense;
+                // Kalkulasi Saldo Awal berdasarkan periode sebelumnya
+                let startBal = 0;
+                const balances = categoryManager.getInitialBalances();
+                categories.forEach(cat => { startBal += Number(balances[cat] || 0); });
+
+                let filteredData = [];
+                let prevIncome = 0;
+                let prevExpense = 0;
+
+                data.forEach(t => {
+                    const tYear = t.date.substring(0, 4);
+                    const tMonth = t.date.substring(5, 7);
+                    let isInside = true;
+                    let isBefore = false;
+
+                    if (year !== 'all') {
+                        if (tYear < year) { isBefore = true; isInside = false; } 
+                        else if (tYear > year) { isInside = false; } 
+                        else {
+                            if (month !== 'all') {
+                                if (tMonth < month) { isBefore = true; isInside = false; } 
+                                else if (tMonth > month) { isInside = false; }
+                            }
+                        }
+                    } else if (month !== 'all') {
+                        if (tMonth !== month) isInside = false;
+                    }
+
+                    if (isBefore) {
+                        if (t.type === 'income') prevIncome += t.amount;
+                        else prevExpense += t.amount;
+                    }
+                    if (isInside) filteredData.push(t);
+                });
+
+                filteredData.sort((a,b) => new Date(b.date) - new Date(a.date));
+
+                startBal = startBal + prevIncome - prevExpense;
+                const income = filteredData.filter(d => d.type === 'income').reduce((a,b)=>a+b.amount,0);
+                const expense = filteredData.filter(d => d.type === 'expense').reduce((a,b)=>a+b.amount,0);
+                const endBal = startBal + income - expense;
+
+                let periodStr = "Semua Waktu";
+                if (year !== 'all') {
+                    periodStr = year;
+                    if (month !== 'all') {
+                        const monthNames = ["", "Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+                        periodStr = monthNames[parseInt(month)] + " " + year;
+                    }
+                }
 
                 doc.setFontSize(10); doc.setTextColor(100);
-                doc.text(`Dicetak: ${new Date().toLocaleString('id-ID')}`, 14, 40);
+                doc.text(`Periode: ${periodStr} | Dicetak: ${new Date().toLocaleString('id-ID')}`, 14, 40);
                 
                 let y = 50;
-                doc.text(`Saldo Awal (Terpilih): ${utils.formatIDR(start)}`, 14, y);
+                doc.text(`Saldo Awal: ${utils.formatIDR(startBal)}`, 14, y);
                 doc.text(`Pemasukan: ${utils.formatIDR(income)}`, 14, y+5);
                 doc.text(`Pengeluaran: ${utils.formatIDR(expense)}`, 14, y+10);
-                doc.text(`Saldo Akhir: ${utils.formatIDR(end)}`, 14, y+15);
+                doc.text(`Saldo Akhir: ${utils.formatIDR(endBal)}`, 14, y+15);
 
-                const tableData = data.map(r => [
+                const tableData = filteredData.map(r => [
                     utils.formatDate(r.date), 
                     r.type === 'income' ? 'Pemasukan' : 'Pengeluaran',
                     r.category, 
@@ -773,27 +852,75 @@
                     theme: 'grid',
                     headStyles: { fillColor: [124, 58, 237] },
                     styles: { fontSize: 8 },
-                    // Menambahkan warna pada teks kolom Pengeluaran/Pemasukan
                     didParseCell: function(data) {
                         if (data.section === 'body') {
-                            const type = data.row.raw[1]; // Kolom Jenis
+                            const type = data.row.raw[1]; 
                             if (type === 'Pengeluaran') {
-                                data.cell.styles.textColor = [220, 38, 38]; // Merah
+                                data.cell.styles.textColor = [220, 38, 38]; 
                             } else if (type === 'Pemasukan') {
-                                data.cell.styles.textColor = [22, 163, 74]; // Hijau
+                                data.cell.styles.textColor = [22, 163, 74]; 
                             }
                         }
                     }
                 });
                 doc.save('laporan.pdf');
             },
-            toExcel: function(categories) {
+            toExcel: function(categories, month, year) {
                 const churchName = app.churchInfo?.name || "SIDKG";
                 let data = dataSdk.getAll();
                 data = data.filter(i => categories.includes(i.category));
-                data.sort((a,b) => new Date(b.date) - new Date(a.date));
 
-                const rows = data.map(item => ({ 
+                let startBal = 0;
+                const balances = categoryManager.getInitialBalances();
+                categories.forEach(cat => { startBal += Number(balances[cat] || 0); });
+
+                let filteredData = [];
+                let prevIncome = 0;
+                let prevExpense = 0;
+
+                data.forEach(t => {
+                    const tYear = t.date.substring(0, 4);
+                    const tMonth = t.date.substring(5, 7);
+                    let isInside = true;
+                    let isBefore = false;
+
+                    if (year !== 'all') {
+                        if (tYear < year) { isBefore = true; isInside = false; } 
+                        else if (tYear > year) { isInside = false; } 
+                        else {
+                            if (month !== 'all') {
+                                if (tMonth < month) { isBefore = true; isInside = false; } 
+                                else if (tMonth > month) { isInside = false; }
+                            }
+                        }
+                    } else if (month !== 'all') {
+                        if (tMonth !== month) isInside = false;
+                    }
+
+                    if (isBefore) {
+                        if (t.type === 'income') prevIncome += t.amount;
+                        else prevExpense += t.amount;
+                    }
+                    if (isInside) filteredData.push(t);
+                });
+
+                filteredData.sort((a,b) => new Date(b.date) - new Date(a.date));
+
+                startBal = startBal + prevIncome - prevExpense;
+                const income = filteredData.filter(d => d.type === 'income').reduce((a,b)=>a+b.amount,0);
+                const expense = filteredData.filter(d => d.type === 'expense').reduce((a,b)=>a+b.amount,0);
+                const endBal = startBal + income - expense;
+
+                let periodStr = "Semua Waktu";
+                if (year !== 'all') {
+                    periodStr = year;
+                    if (month !== 'all') {
+                        const monthNames = ["", "Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+                        periodStr = monthNames[parseInt(month)] + " " + year;
+                    }
+                }
+
+                const rows = filteredData.map(item => ({ 
                     'Tanggal': utils.formatDate(item.date), 
                     'Jenis': item.type === 'income' ? 'Pemasukan' : 'Pengeluaran', 
                     'Kategori': item.category, 
@@ -801,7 +928,21 @@
                     'Jumlah': item.amount, 
                     'User': item.username || '-' 
                 }));
-                const ws = XLSX.utils.json_to_sheet(rows);
+
+                const excelData = [
+                    { 'Tanggal': churchName },
+                    { 'Tanggal': `Periode: ${periodStr}` },
+                    { 'Tanggal': '' }, 
+                    { 'Tanggal': `Saldo Awal: ${utils.formatIDR(startBal)}` },
+                    { 'Tanggal': `Total Pemasukan: ${utils.formatIDR(income)}` },
+                    { 'Tanggal': `Total Pengeluaran: ${utils.formatIDR(expense)}` },
+                    { 'Tanggal': `Saldo Akhir: ${utils.formatIDR(endBal)}` },
+                    { 'Tanggal': '' }, 
+                ];
+
+                const finalData = excelData.concat(rows);
+                const ws = XLSX.utils.json_to_sheet(finalData, {skipHeader: true});
+                XLSX.utils.sheet_add_aoa(ws, [['Tanggal', 'Jenis', 'Kategori', 'Keterangan', 'Jumlah', 'User Penginput']], {origin: "A9"});
                 const wb = XLSX.utils.book_new();
                 XLSX.utils.book_append_sheet(wb, ws, "Data");
                 XLSX.writeFile(wb, "laporan.xlsx");
@@ -1132,6 +1273,15 @@
                 cats.forEach(c => {
                     listContainer.innerHTML += `<label class="flex items-center gap-3 p-2 hover:bg-white/5 rounded-lg cursor-pointer"><input type="checkbox" class="custom-checkbox" value="${c}" checked><span class="text-sm">${c}</span></label>`;
                 });
+                
+                const yearSelect = document.getElementById('export-year-select');
+                yearSelect.innerHTML = '<option value="all">Semua Tahun</option>';
+                const currYear = new Date().getFullYear();
+                for(let y = currYear + 1; y >= currYear - 10; y--) {
+                    yearSelect.innerHTML += `<option value="${y}">${y}</option>`;
+                }
+                yearSelect.value = currYear.toString();
+
                 document.getElementById('export-modal').classList.remove('hidden');
             },
             toggleExportCheckboxes: function(checked) {
